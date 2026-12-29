@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from app.forge.build.routing import BuildRouting, coerce_build_routing, validate_routing
+from app.forge.json_envelope import split_code_fence
 
 CodeFormat = Literal["single-html", "project"]
 
@@ -20,12 +21,7 @@ class ParsedCodeOutput:
 
 
 def _decode_json(raw: str) -> dict[str, Any] | None:
-    text = raw.strip()
-    if text.startswith("```"):
-        first = text.find("\n")
-        text = text[first + 1 :] if first >= 0 else text[3:]
-        if text.rstrip().endswith("```"):
-            text = text.rstrip()[:-3].rstrip()
+    text, _, _ = split_code_fence(raw)
     try:
         parsed = json.loads(text)
         return parsed if isinstance(parsed, dict) else None

@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from app.core.config import settings
+from app.forge.json_envelope import complete_json_object, split_code_fence
 from app.llm.provider import LLMCompletion
 
 _LENGTH_FINISH_REASONS = frozenset({"length", "max_tokens"})
@@ -60,11 +61,47 @@ def is_likely_truncated(
     return has_incomplete_structure(content)
 
 
+def _unclosed_json_delimiters(body: str) -> bool:
+    """Detect genuinely unfinished JSON without counting braces inside strings."""
+    stack: list[str] = []
+    in_string = False
+    escaped = False
+    for char in body:
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+        elif char == '"':
+            in_string = True
+        elif char in "{[":
+            stack.append(char)
+        elif char in "}]":
+            if not stack or stack[-1] != ("{" if char == "}" else "["):
+                # Mismatched delimiters indicate malformed syntax. Existing
+                # parser/repair handles it; this is not proof of truncation.
+                return False
+            stack.pop()
+    return in_string or bool(stack)
+
+
 def has_incomplete_structure(content: str) -> bool:
     text = content.strip()
     if not text:
         return False
     lower = text.lower()
+    body, fenced, closed = split_code_fence(text)
+    if body.lstrip().startswith("{"):
+        if complete_json_object(text) is not None:
+            # A complete JSON envelope does not imply valid project schema or
+            # compilable files. Existing parse/build/QA still decides that.
+            # Do not mistake HTML or escaped braces inside JSON strings for an
+            # incomplete outer response.
+            return False
+        if (fenced and not closed) or _unclosed_json_delimiters(body):
+            return True
     if text.startswith("{") or '"format"' in text[:300]:
         try:
             json.loads(text)
@@ -88,6 +125,12 @@ def _looks_like_full_rewrite(suffix: str) -> bool:
     if not stripped:
         return False
     lower = stripped.lower()
+    body, fenced, closed = split_code_fence(stripped)
+    if fenced and closed:
+        obj = complete_json_object(stripped)
+        if obj is not None and "format" in obj:
+            # Same full-rewrite semantics as an ordinary project JSON object.
+            return True
     return (
         lower.startswith("<!doctype")
         or lower.startswith("<html")
