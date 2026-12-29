@@ -40,6 +40,7 @@ def _write(tmp_path: Path, script: str, static: str = ""):
     return d
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 async def test_dynamic_canvas_requires_actual_rendered_visible_bitmap(tmp_path):
     script = """
@@ -59,6 +60,7 @@ document.addEventListener('keydown',()=>{x+=10;});frame();
     assert any("keydown ArrowRight + Space ok" in x for x in r.console_logs)
 
 
+@pytest.mark.integration
 @pytest.mark.asyncio
 @pytest.mark.parametrize("mode", ["absent", "hidden", "blank", "scaffold_blank"])
 async def test_raf_alone_not_enough_for_missing_hidden_or_blank_canvas(tmp_path, mode):
