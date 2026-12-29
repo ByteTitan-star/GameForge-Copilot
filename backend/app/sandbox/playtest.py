@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import socket
@@ -30,6 +31,11 @@ from app.sandbox.acceptance_runtime import (
     parse_runtime_probes,
     run_runtime_acceptance,
     try_pause_resume_probe,
+)
+from app.sandbox.canvas_runtime import (
+    canvas_render_evidence,
+    canvas_render_snapshot,
+    canvas_runtime_required,
 )
 from app.sandbox.motion import RAF_INIT_SCRIPT, evaluate_motion_signal
 
@@ -352,6 +358,7 @@ async def _session_playtest(
     design_doc: dict[str, Any] | None = None,
     runtime_design_doc: dict[str, Any] | None = None,
     html: str = "",
+    require_runtime_canvas: bool = False,
 ) -> PlaytestResult:
     errors: list[str] = []
     logs: list[str] = [f"playtest: {mode_label}"]
@@ -383,6 +390,7 @@ async def _session_playtest(
     if errors:
         return make_playtest_result(errors=errors, console_logs=logs, failure_kind="product")
 
+    canvas_before = await canvas_render_snapshot(page) if require_runtime_canvas else []
     await _inject_inputs(page, logs, errors)
     await page.wait_for_timeout(200)
     if errors:
@@ -403,6 +411,15 @@ async def _session_playtest(
             return make_playtest_result(errors=errors, console_logs=logs, failure_kind="product")
 
     motion = await evaluate_motion_signal(page)
+    if require_runtime_canvas:
+        evidence = await canvas_render_evidence(page, canvas_before)
+        logs.append(
+            "CANVAS_RUNTIME_EVIDENCE: " + json.dumps(evidence, ensure_ascii=False, sort_keys=True)
+        )
+        if not evidence["rendered_post_input"]:
+            errors.append(
+                "CANVAS_RUNTIME_INVALID: no visible, readable, rendered canvas after inputs"
+            )
     if motion is None:
         errors.append("NO_RUNTIME_SIGNAL: no raf/canvas_diff/engine_runtime")
         return make_playtest_result(errors=errors, console_logs=logs, failure_kind="product")
@@ -444,6 +461,7 @@ async def _with_browser(
     design_doc: dict[str, Any] | None = None,
     runtime_design_doc: dict[str, Any] | None = None,
     html: str = "",
+    require_runtime_canvas: bool = False,
 ) -> PlaytestResult:
     from playwright.async_api import async_playwright
 
@@ -462,6 +480,7 @@ async def _with_browser(
                     design_doc=design_doc,
                     runtime_design_doc=runtime_design_doc,
                     html=html,
+                    require_runtime_canvas=require_runtime_canvas,
                 )
                 return session_result
             finally:
@@ -519,11 +538,13 @@ def _stop_server(server: ThreadingHTTPServer, thread: threading.Thread) -> None:
 
 
 def _design_acceptance_result(
-    html: str, design_doc: dict[str, Any] | None
+    html: str, design_doc: dict[str, Any] | None, *, defer_canvas_to_runtime: bool = False
 ) -> PlaytestResult | None:
     if not design_doc:
         return None
-    errors = design_acceptance_errors(html, design_doc)
+    errors = design_acceptance_errors(
+        html, design_doc, defer_canvas_to_runtime=defer_canvas_to_runtime
+    )
     if not errors:
         return None
     return make_playtest_result(
@@ -559,8 +580,11 @@ async def run_playtest_dist(
 
     index_html = dist_dir / "index.html"
     dist_html = index_html.read_text(encoding="utf-8") if index_html.is_file() else ""
+    require_runtime_canvas = canvas_runtime_required(dist_html, design_doc)
     if design_doc and dist_html:
-        acceptance = _design_acceptance_result(dist_html, design_doc)
+        acceptance = _design_acceptance_result(
+            dist_html, design_doc, defer_canvas_to_runtime=require_runtime_canvas
+        )
         if acceptance is not None:
             return acceptance
 
@@ -578,6 +602,7 @@ async def run_playtest_dist(
             design_doc=design_doc,
             runtime_design_doc=runtime_design_doc,
             html=dist_html,
+            require_runtime_canvas=require_runtime_canvas,
         )
     finally:
         _stop_server(server, thread)
