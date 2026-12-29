@@ -6,6 +6,7 @@ import fnmatch
 import json
 from typing import Any
 
+from app.forge.build.canvas_scaffold import materialize_typed_canvas
 from app.forge.build.catalog import BUILD_TOOL_PACKAGES, CATALOG_VERSION
 from app.forge.build.constants import BUILDER_ALLOWED_BUILDS
 from app.forge.build.profile import BuildProfile, default_build_profile
@@ -152,5 +153,8 @@ def merge_workspace(
             continue
         workspace[rel] = content
     if "index.html" not in workspace:
-        workspace["index.html"] = generate_platform_index_html()
+        index_html = generate_platform_index_html()
+        if routing.renderer == "canvas" and routing.ui == "none":
+            index_html = materialize_typed_canvas(index_html, source_files)
+        workspace["index.html"] = index_html
     return workspace

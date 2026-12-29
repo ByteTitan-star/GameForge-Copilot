@@ -21,7 +21,9 @@ _SCORE_RE = re.compile(r"\bscore\b|分数|得分", re.I)
 _STATE_RE = re.compile(r"\b(menu|playing|game_?over|paused|victory|level)\b|主菜单|结算", re.I)
 
 
-def design_acceptance_errors(html: str, design_doc: dict[str, Any] | str | None) -> list[str]:
+def design_acceptance_errors(
+    html: str, design_doc: dict[str, Any] | str | None, *, defer_canvas_to_runtime: bool = False
+) -> list[str]:
     """基于策划稿做轻量静态验收；空 design_doc 时跳过。"""
     if not design_doc:
         return []
@@ -31,7 +33,7 @@ def design_acceptance_errors(html: str, design_doc: dict[str, Any] | str | None)
     errors: list[str] = []
 
     engine_id = normalize_engine_id((doc.get("engine") or {}).get("id"))
-    if engine_id == "canvas" and "<canvas" not in lower:
+    if engine_id == "canvas" and "<canvas" not in lower and not defer_canvas_to_runtime:
         errors.append("ACCEPTANCE: canvas 引擎产物应包含 <canvas> 元素")
     if engine_id == "phaser3" and "phaser" not in lower:
         errors.append("ACCEPTANCE: phaser3 引擎产物应引用 Phaser")
